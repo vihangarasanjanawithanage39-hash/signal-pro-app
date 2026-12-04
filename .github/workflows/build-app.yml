@@ -101,6 +101,16 @@ jobs:
           {"appId":"com.signalpro.app","appName":"Signal Pro","webDir":"www","server":{"url":"${URL}","androidScheme":"https"}}
           JSON
           npx cap add android
+          # App icon: zip එකේ icon-512.png එකෙන් launcher icons හදනවා
+          IC=$(mktemp -d); Z=$(ls -t "$GITHUB_WORKSPACE"/*.zip | head -1)
+          unzip -q -o "$Z" '*icon-512.png' -d "$IC" || true
+          SRC=$(find "$IC" -name icon-512.png | head -1); IM=$(command -v magick || command -v convert)
+          if [ -n "$SRC" ] && [ -n "$IM" ]; then
+            R=android/app/src/main/res; rm -rf $R/mipmap-anydpi-v26
+            for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do n=${d%%:*}; z=${d##*:}
+              for f in ic_launcher ic_launcher_round ic_launcher_foreground; do "$IM" "$SRC" -resize ${z}x${z} $R/mipmap-$n/$f.png; done
+            done; echo "icon set"
+          else echo "icon skipped"; fi
           npx cap sync android
           cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/SignalPro.apk"
