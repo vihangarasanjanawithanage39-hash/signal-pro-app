@@ -87,31 +87,46 @@ jobs:
           fi
           cp debug.keystore ~/.android/debug.keystore
 
-      - name: Build APK (Capacitor wrapper -> site URL)
+      - name: Create Capacitor project (site URL wrapper)
         if: steps.chk.outputs.skip != 'true'
         run: |
           set -e
           OWNER=$(echo "${{ github.repository_owner }}" | tr 'A-Z' 'a-z'); REPO="${{ github.event.repository.name }}"
           URL="https://${OWNER}.github.io/${REPO}/"
-          mkdir -p ../appbuild/www && cd ../appbuild
+          APP="$RUNNER_TEMP/appbuild"; echo "APP=$APP" >> "$GITHUB_ENV"
+          mkdir -p "$APP/www" && cd "$APP"
           echo "<!doctype html><meta charset=utf-8><meta http-equiv=refresh content=\"0;url=${URL}\"><a href=\"${URL}\">Open</a>" > www/index.html
           npm init -y >/dev/null
-          npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npm i @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 sharp
           cat > capacitor.config.json <<JSON
           {"appId":"com.signalpro.app","appName":"Signal Pro","webDir":"www","server":{"url":"${URL}","androidScheme":"https"}}
           JSON
           npx cap add android
-          # App icon: zip එකේ icon-512.png එකෙන් launcher icons හදනවා
+
+      - name: App icon (fail වුණත් build එක නවතින්නේ නැහැ)
+        if: steps.chk.outputs.skip != 'true'
+        continue-on-error: true
+        run: |
+          cd "$APP"
           IC=$(mktemp -d); Z=$(ls -t "$GITHUB_WORKSPACE"/*.zip | head -1)
           unzip -q -o "$Z" '*icon-512.png' -d "$IC" || true
-          SRC=$(find "$IC" -name icon-512.png | head -1); IM=$(command -v magick || command -v convert)
-          if [ -n "$SRC" ] && [ -n "$IM" ]; then
-            R=android/app/src/main/res; rm -rf $R/mipmap-anydpi-v26
-            for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do n=${d%%:*}; z=${d##*:}
-              for f in ic_launcher ic_launcher_round ic_launcher_foreground; do "$IM" "$SRC" -resize ${z}x${z} $R/mipmap-$n/$f.png; done
-            done; echo "icon set"
-          else echo "icon skipped"; fi
-          npx cap sync android
+          SRC=$(find "$IC" -name icon-512.png | head -1)
+          [ -n "$SRC" ] || { echo "icon-512.png නැහැ"; exit 0; }
+          cat > icons.js <<'JS'
+          const sharp=require('sharp'),fs=require('fs');
+          const src=process.argv[2],R='android/app/src/main/res';
+          fs.rmSync(R+'/mipmap-anydpi-v26',{recursive:true,force:true});
+          const S={mdpi:48,hdpi:72,xhdpi:96,xxhdpi:144,xxxhdpi:192};
+          (async()=>{for(const [n,z] of Object.entries(S))for(const f of ['ic_launcher','ic_launcher_round','ic_launcher_foreground'])
+            await sharp(src).resize(z,z).png().toFile(`${R}/mipmap-${n}/${f}.png`);console.log('icon set')})().catch(e=>{console.log('icon skipped',e.message)});
+          JS
+          node icons.js "$SRC"
+
+      - name: Gradle build APK
+        if: steps.chk.outputs.skip != 'true'
+        run: |
+          set -e
+          cd "$APP"; npx cap sync android
           cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/SignalPro.apk"
 
