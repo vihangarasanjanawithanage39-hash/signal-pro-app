@@ -1,0 +1,115 @@
+name: Signal alerts (Telegram)
+
+# මේ file එක විතරයි. ඉහළ SETTINGS වෙනස් කරලා commit කරන්න.
+# TG_TOKEN සහ TG_CHAT විතරක් Repo Settings > Secrets and variables > Actions > Secrets වල දාන්න (public repo නිසා yml එකේ ලියන්න එපා).
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: alerts
+  cancel-in-progress: false
+
+env:
+  # ===== SETTINGS =====
+  STYLES: "scalp,day"        # scalp, day, swing (කොමාවෙන් වෙන් කරන්න)
+  COUNT: "60"                # scan කරන coins ගණන (5-150)
+  MINVOL: "50"               # අවම 24h volume ($ මිලියන)
+  ALERT_MODE: "ready"        # ready  හෝ  ready+wait
+  # =====================
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Unzip newest zip -> www
+        run: |
+          set -e
+          Z=$(ls -t *.zip 2>/dev/null | head -1 || true)
+          [ -n "$Z" ] || { echo "::error::repo එකේ zip එකක් නැහැ"; exit 1; }
+          rm -rf _tmp www; mkdir _tmp www; unzip -q -o "$Z" -d _tmp
+          IDX=$(find _tmp -name index.html | head -1); cp -r "$(dirname "$IDX")"/. www/
+
+      - name: Restore alert state
+        uses: actions/cache@v4
+        with:
+          path: .state
+          key: alerts-${{ github.run_id }}
+          restore-keys: alerts-
+
+      - name: Install Chrome
+        run: |
+          npm init -y >/dev/null
+          npm i playwright
+          npx playwright install --with-deps chromium
+
+      - name: Write scanner
+        run: |
+          mkdir -p scripts
+          cat > scripts/scan.js <<'SCAN_EOF'
+          // Server-side scanner: GitHub Actions -> headless Chrome -> app's own Finder engine -> Telegram
+          const {chromium}=require('playwright');const fs=require('fs'),path=require('path');
+          const E=process.env,APP=path.resolve(E.APP_DIR||'www'),STATE=path.resolve('.state/seen.json');
+          const STYLES=(E.STYLES||'day').split(',').map(s=>s.trim()).filter(s=>['scalp','day','swing'].includes(s));
+          const COUNT=E.COUNT||'40',MINVOL=E.MINVOL||'50',MODE=E.ALERT_MODE||'ready'; // ready | ready+wait
+          const MIRROR='https://data-api.binance.vision';
+          function mock(n,ms,seed){let p=100,o=[];const t0=Date.now()-n*ms;for(let i=0;i<n;i++){const a=p;p=p*(1+0.012*Math.sin(i/6+seed)+0.002+(Math.random()-.5)*0.004);o.push([t0+i*ms,''+a,''+Math.max(a,p)*1.002,''+Math.min(a,p)*0.998,''+p,'1000'])}return o}
+          const IV={'1m':6e4,'5m':3e5,'15m':9e5,'1h':36e5,'4h':144e5,'1d':864e5};
+          async function proxy(route){const u=new URL(route.request().url()),p=u.pathname,H={'access-control-allow-origin':'*'};
+           if(E.MOCK){let b='[]';if(/klines/.test(p))b=JSON.stringify(mock(300,IV[u.searchParams.get('interval')]||9e5,u.searchParams.get('symbol').length));
+            else if(/ticker\/24hr/.test(p))b=JSON.stringify(['AAAUSDT','BBBUSDT','CCCUSDT','DDDUSDT','EEEUSDT','FFFUSDT','GGGUSDT','HHHUSDT'].map((s,i)=>({symbol:s,quoteVolume:''+(9e8-i*1e7),priceChangePercent:'2'})));
+            return route.fulfill({status:200,contentType:'application/json',headers:H,body:b})}
+           let target=null;if(/klines/.test(p))target=MIRROR+'/api/v3/klines'+u.search;else if(/ticker\/24hr/.test(p))target=MIRROR+'/api/v3/ticker/24hr'+u.search;
+           if(!target)return route.fulfill({status:200,contentType:'application/json',headers:H,body:'[]'});
+           try{const r=await fetch(target),t=await r.text();return route.fulfill({status:r.status,contentType:'application/json',headers:H,body:t})}catch(e){return route.fulfill({status:502,headers:H,body:'[]'})}}
+          const hm=t=>new Date(t).toISOString().slice(11,16)+' UTC';
+          const dur=ms=>{const m=ms/6e4;return m<90?Math.round(m)+' මිනිත්තු':(m/60).toFixed(1)+' පැය'};
+          (async()=>{
+           if(!STYLES.length){console.log('STYLES හිස්');return}
+           const seen=fs.existsSync(STATE)?JSON.parse(fs.readFileSync(STATE,'utf8')):{},now=Date.now();
+           for(const k of Object.keys(seen))if(now-seen[k]>24*36e5)delete seen[k];
+           const br=await chromium.launch(),ctx=await br.newContext({viewport:{width:420,height:900}});
+           await ctx.addInitScript(()=>{try{localStorage.setItem('gate11','1')}catch(e){}});
+           const pg=await ctx.newPage();pg.on('pageerror',e=>console.log('PAGEERR',e.message));
+           await pg.route(/binance\.(com|vision)/,proxy);
+           await pg.goto('file://'+path.join(APP,'index.html'));await pg.waitForTimeout(800);
+           const fresh=[];let scanned=0;
+           for(const st of STYLES){
+            await pg.evaluate(s=>document.querySelector('#styP [data-sty="'+s+'"]').click(),st);
+            await pg.evaluate(([n,v,M])=>{document.getElementById('sfn').value=n;document.getElementById('sfv').value=v;document.getElementById('sfw').checked=(M==='ready+wait');document.getElementById('sfl').checked=false;window.SFLAST=undefined;document.getElementById('sfgo').click()},[COUNT,MINVOL,MODE]);
+            await pg.waitForTimeout(800);
+            try{await pg.waitForFunction(()=>!document.getElementById('sfgo').disabled&&Array.isArray(window.SFLAST),null,{timeout:9*60*1000,polling:1000})}catch(e){console.log(st,'timeout');continue}
+            let L=await pg.evaluate(()=>window.SFLAST);if(E.DEBUG)console.log('SFP:',await pg.evaluate(()=>document.getElementById('sfp').textContent.slice(0,200)));scanned++;
+            console.log(st,'-> setups',L.length,L.map(x=>x.s+':'+x.status).join(' '));
+            for(const x of L){if(!(x.status==='READY'||(MODE==='ready+wait'&&x.status==='WAIT')))continue;
+             const key=`${st}|${x.s}|${x.dir}|${x.status}`;if(!seen[key]||now-seen[key]>4*36e5)fresh.push({...x,st,key});seen[key]=seen[key]&&now-seen[key]<=4*36e5?seen[key]:now}
+           }
+           await br.close();
+           fs.mkdirSync(path.dirname(STATE),{recursive:true});fs.writeFileSync(STATE,JSON.stringify(seen));
+           console.log('අලුත් alerts:',fresh.length);
+           if(!fresh.length)return;
+           const ms=x=>IV[x.tf]||36e5;
+           const txt='🔔 Signal Pro — අලුත් setups\n\n'+fresh.slice(0,8).map(x=>{const L=x.dir==='Long';
+            return `${x.status==='READY'?'✅ READY':'⏳ WAIT'} · ${x.s} ${L?'🟢 LONG':'🔴 SHORT'} (${x.tf} · ${x.sty||x.st})\n📍 Entry ${x.entry}\n🛑 SL ${x.sl}\n🎯 TP1 ${x.tp1} · TP2 ${x.tp2}\n⏱ TP1 ≈ ${dur(x.ek1*ms(x))} · Time-stop ${dur(x.ts*ms(x))}\n⚙️ Lev ≤ ${Math.min(x.lev,10)}x (isolated)`}).join('\n\n')+'\n\n⚠️ Educational analysis, not financial advice. SL අනිවාර්යයි.\n(Data: Binance spot public mirror — futures price ටිකක් වෙනස් විය හැක; app එකේ plan එක confirm කරන්න.)';
+           console.log(txt);
+           if(!E.TG_TOKEN||!E.TG_CHAT){console.log('TG_TOKEN/TG_CHAT secrets නැහැ — message එක යැව්වේ නැහැ');return}
+           const r=await fetch(`https://api.telegram.org/bot${E.TG_TOKEN}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:E.TG_CHAT,text:txt})});
+           const j=await r.json();console.log('Telegram',j.ok?'✓':'✗ '+(j.description||''));if(!j.ok)process.exitCode=1;
+          })().catch(e=>{console.error(e);process.exit(1)});
+          SCAN_EOF
+
+      - name: Scan + notify
+        env:
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TG_CHAT: ${{ secrets.TG_CHAT }}
+        run: node scripts/scan.js
