@@ -103,6 +103,115 @@ jobs:
           JSON
           npx cap add android
 
+      - name: Native alerts (app වැසුවත් notification එන්න)
+        if: steps.chk.outputs.skip != 'true'
+        run: |
+          set -e
+          cd "$APP"
+          FEED="https://raw.githubusercontent.com/${{ github.repository }}/main/alerts-feed.json"
+          D=android/app/src/main/java/com/signalpro/app
+          mkdir -p "$D"
+          cat > "$D/AlertWorker.java" <<'JAVA'
+          package com.signalpro.app;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.SharedPreferences;
+          import android.os.Build;
+          import androidx.annotation.NonNull;
+          import androidx.core.app.NotificationCompat;
+          import androidx.work.Worker;
+          import androidx.work.WorkerParameters;
+          import java.io.BufferedReader;
+          import java.io.InputStreamReader;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import org.json.JSONObject;
+
+          public class AlertWorker extends Worker {
+            public AlertWorker(@NonNull Context c, @NonNull WorkerParameters p) { super(c, p); }
+
+            @NonNull
+            @Override
+            public Result doWork() {
+              try {
+                Context ctx = getApplicationContext();
+                URL u = new URL("FEED_URL_PLACEHOLDER?t=" + System.currentTimeMillis());
+                HttpURLConnection h = (HttpURLConnection) u.openConnection();
+                h.setConnectTimeout(15000);
+                h.setReadTimeout(15000);
+                if (h.getResponseCode() == 404) return Result.success();
+                if (h.getResponseCode() != 200) return Result.retry();
+                BufferedReader r = new BufferedReader(new InputStreamReader(h.getInputStream(), "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                String l;
+                while ((l = r.readLine()) != null) sb.append(l).append('\n');
+                r.close();
+                JSONObject j = new JSONObject(sb.toString());
+                long id = j.optLong("id", 0);
+                SharedPreferences sp = ctx.getSharedPreferences("sigpro", Context.MODE_PRIVATE);
+                long last = sp.getLong("last", -1);
+                if (last == -1) { sp.edit().putLong("last", id).apply(); return Result.success(); }
+                if (id > last) {
+                  NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+                  if (Build.VERSION.SDK_INT >= 26) {
+                    nm.createNotificationChannel(new NotificationChannel("sigpro", "Signal alerts", NotificationManager.IMPORTANCE_HIGH));
+                  }
+                  Intent in = ctx.getPackageManager().getLaunchIntentForPackage(ctx.getPackageName());
+                  PendingIntent pi = PendingIntent.getActivity(ctx, 0, in, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                  String body = j.optString("body", "");
+                  NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, "sigpro")
+                    .setSmallIcon(ctx.getApplicationInfo().icon)
+                    .setContentTitle(j.optString("title", "Signal Pro"))
+                    .setContentText(body.split("\n")[0])
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi);
+                  nm.notify((int) (id % 100000), b.build());
+                  sp.edit().putLong("last", id).apply();
+                }
+                return Result.success();
+              } catch (Exception e) {
+                return Result.retry();
+              }
+            }
+          }
+          JAVA
+          cat > "$D/MainActivity.java" <<'JAVA'
+          package com.signalpro.app;
+          import android.Manifest;
+          import android.os.Build;
+          import android.os.Bundle;
+          import androidx.work.Constraints;
+          import androidx.work.ExistingPeriodicWorkPolicy;
+          import androidx.work.NetworkType;
+          import androidx.work.PeriodicWorkRequest;
+          import androidx.work.WorkManager;
+          import com.getcapacitor.BridgeActivity;
+          import java.util.concurrent.TimeUnit;
+
+          public class MainActivity extends BridgeActivity {
+            @Override
+            public void onCreate(Bundle savedInstanceState) {
+              super.onCreate(savedInstanceState);
+              if (Build.VERSION.SDK_INT >= 33) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+              }
+              PeriodicWorkRequest w = new PeriodicWorkRequest.Builder(AlertWorker.class, 15, TimeUnit.MINUTES)
+                .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                .build();
+              WorkManager.getInstance(this).enqueueUniquePeriodicWork("sigpro-alerts", ExistingPeriodicWorkPolicy.UPDATE, w);
+            }
+          }
+          JAVA
+          sed -i "s|FEED_URL_PLACEHOLDER|${FEED}|" "$D/AlertWorker.java"
+          sed -i '0,/dependencies {/s//dependencies {\n    implementation "androidx.work:work-runtime:2.9.0"/' android/app/build.gradle
+          sed -i 's|</manifest>|    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n</manifest>|' android/app/src/main/AndroidManifest.xml
+          grep -n "work-runtime" android/app/build.gradle; grep -n POST_NOTIF android/app/src/main/AndroidManifest.xml
+
       - name: App icon (fail වුණත් build එක නවතින්නේ නැහැ)
         if: steps.chk.outputs.skip != 'true'
         continue-on-error: true
