@@ -1,14 +1,15 @@
 name: Signal alerts (Telegram)
 
 # මේ file එක විතරයි. ඉහළ SETTINGS වෙනස් කරලා commit කරන්න.
-# TG_TOKEN සහ TG_CHAT විතරක් Repo Settings > Secrets and variables > Actions > Secrets වල දාන්න (public repo නිසා yml එකේ ලියන්න එපා).
+# Phone push: NTFY_TOPIC secret එක දාන්න (ntfy app). Telegram optional: TG_TOKEN, TG_CHAT.
+# Secrets විතරක් Repo Settings > Secrets and variables > Actions > Secrets වල දාන්න (public repo නිසා yml එකේ ලියන්න එපා).
 on:
   schedule:
     - cron: '*/10 * * * *'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: alerts
@@ -50,7 +51,7 @@ jobs:
       - name: Install Chrome
         run: |
           npm init -y >/dev/null
-          npm i playwright
+          npm i playwright web-push
           npx playwright install --with-deps chromium
 
       - name: Write scanner
@@ -102,7 +103,12 @@ jobs:
            const txt='🔔 Signal Pro — අලුත් setups\n\n'+fresh.slice(0,8).map(x=>{const L=x.dir==='Long';
             return `${x.status==='READY'?'✅ READY':'⏳ WAIT'} · ${x.s} ${L?'🟢 LONG':'🔴 SHORT'} (${x.tf} · ${x.sty||x.st})\n📍 Entry ${x.entry}\n🛑 SL ${x.sl}\n🎯 TP1 ${x.tp1} · TP2 ${x.tp2}\n⏱ TP1 ≈ ${dur(x.ek1*ms(x))} · Time-stop ${dur(x.ts*ms(x))}\n⚙️ Lev ≤ ${Math.min(x.lev,10)}x (isolated)`}).join('\n\n')+'\n\n⚠️ Educational analysis, not financial advice. SL අනිවාර්යයි.\n(Data: Binance spot public mirror — futures price ටිකක් වෙනස් විය හැක; app එකේ plan එක confirm කරන්න.)';
            console.log(txt);
-           if(!E.TG_TOKEN||!E.TG_CHAT){console.log('TG_TOKEN/TG_CHAT secrets නැහැ — message එක යැව්වේ නැහැ');return}
+           try{const top=fresh.slice(0,4);fs.writeFileSync('alerts-feed.json',JSON.stringify({id:Date.now(),title:'Signal Pro: '+fresh.length+' අලුත් setup',body:top.map(x=>`${x.status==='READY'?'✅':'⏳'} ${x.s} ${x.dir==='Long'?'LONG':'SHORT'} · Entry ${x.entry} · SL ${x.sl} · TP1 ${x.tp1}`).join('\n')}))}catch(e){console.log('feed ✗',e.message)}
+           if(E.PUSH_SUB&&E.VAPID_PRIVATE){try{const wp=require('web-push');wp.setVapidDetails('mailto:alerts@example.com',E.VAPID_PUBLIC,E.VAPID_PRIVATE);
+            const sub=JSON.parse(E.PUSH_SUB);const body=JSON.stringify({title:'Signal Pro: '+fresh.length+' අලුත් setup',body:fresh.slice(0,4).map(x=>`${x.status==='READY'?'✅':'⏳'} ${x.s} ${x.dir==='Long'?'LONG':'SHORT'} · Entry ${x.entry} · SL ${x.sl} · TP1 ${x.tp1}`).join('\n'),tag:'sigpro-'+Date.now()});
+            await wp.sendNotification(sub,body,{TTL:3600,urgency:'high'});console.log('phone push ✓')}catch(e){console.log('phone push ✗',e.statusCode||'',e.message)}}
+           if(E.NTFY_TOPIC){try{const r=await fetch('https://ntfy.sh',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topic:E.NTFY_TOPIC,title:'Signal Pro: '+fresh.length+' අලුත් setup',message:txt.replace(/^🔔[^\n]*\n\n/,''),priority:4,tags:['chart_with_upwards_trend']})});console.log('ntfy',r.ok?'✓':'✗ '+r.status)}catch(e){console.log('ntfy ✗',e.message)}}
+           if(!E.TG_TOKEN||!E.TG_CHAT){console.log('Telegram secrets නැහැ (ntfy පමණයි)');return}
            const r=await fetch(`https://api.telegram.org/bot${E.TG_TOKEN}/sendMessage`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:E.TG_CHAT,text:txt})});
            const j=await r.json();console.log('Telegram',j.ok?'✓':'✗ '+(j.description||''));if(!j.ok)process.exitCode=1;
           })().catch(e=>{console.error(e);process.exit(1)});
@@ -112,4 +118,16 @@ jobs:
         env:
           TG_TOKEN: ${{ secrets.TG_TOKEN }}
           TG_CHAT: ${{ secrets.TG_CHAT }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          PUSH_SUB: ${{ secrets.PUSH_SUB }}
+          VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}
+          VAPID_PUBLIC: "BGcPvurkur2bI6X7AUQvmjJMVF5h9_WraawzC80aDIFDnew3XTkxFaj457uMk-5P_o1QGZ84MYtZY7n50UDV-Cg"
         run: node scripts/scan.js
+
+      - name: Publish feed (APK app එකට)
+        if: always()
+        run: |
+          if [ -f alerts-feed.json ] && ! git diff --quiet -- alerts-feed.json 2>/dev/null || [ -n "$(git ls-files --others --exclude-standard alerts-feed.json)" ]; then
+            git config user.name "github-actions"; git config user.email "actions@users.noreply.github.com"
+            git add alerts-feed.json && git commit -m "alert feed [skip ci]" && git pull --rebase -q && git push || echo "feed push failed"
+          else echo "අලුත් alert නැහැ"; fi
