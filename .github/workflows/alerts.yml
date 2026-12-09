@@ -51,7 +51,7 @@ jobs:
       - name: Install Chrome
         run: |
           npm init -y >/dev/null
-          npm i playwright web-push
+          npm i playwright web-push google-auth-library
           npx playwright install --with-deps chromium
 
       - name: Write scanner
@@ -104,6 +104,11 @@ jobs:
             return `${x.status==='READY'?'✅ READY':'⏳ WAIT'} · ${x.s} ${L?'🟢 LONG':'🔴 SHORT'} (${x.tf} · ${x.sty||x.st})\n📍 Entry ${x.entry}\n🛑 SL ${x.sl}\n🎯 TP1 ${x.tp1} · TP2 ${x.tp2}\n⏱ TP1 ≈ ${dur(x.ek1*ms(x))} · Time-stop ${dur(x.ts*ms(x))}\n⚙️ Lev ≤ ${Math.min(x.lev,10)}x (isolated)`}).join('\n\n')+'\n\n⚠️ Educational analysis, not financial advice. SL අනිවාර්යයි.\n(Data: Binance spot public mirror — futures price ටිකක් වෙනස් විය හැක; app එකේ plan එක confirm කරන්න.)';
            console.log(txt);
            try{const top=fresh.slice(0,4);fs.writeFileSync('alerts-feed.json',JSON.stringify({id:Date.now(),title:'Signal Pro: '+fresh.length+' අලුත් setup',body:top.map(x=>`${x.status==='READY'?'✅':'⏳'} ${x.s} ${x.dir==='Long'?'LONG':'SHORT'} · Entry ${x.entry} · SL ${x.sl} · TP1 ${x.tp1}`).join('\n')}))}catch(e){console.log('feed ✗',e.message)}
+           if(E.FIREBASE_SA){try{const sa=JSON.parse(E.FIREBASE_SA);const {GoogleAuth}=require('google-auth-library');
+           const tok=await new GoogleAuth({credentials:sa,scopes:['https://www.googleapis.com/auth/firebase.messaging']}).getAccessToken();
+           const top=fresh.slice(0,4).map(x=>`${x.status==='READY'?'✅':'⏳'} ${x.s} ${x.dir==='Long'?'LONG':'SHORT'} · Entry ${x.entry} · SL ${x.sl} · TP1 ${x.tp1}`).join('\n');
+           const r=await fetch(`https://fcm.googleapis.com/v1/projects/${sa.project_id}/messages:send`,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+tok},body:JSON.stringify({message:{topic:'alerts',notification:{title:'Signal Pro: '+fresh.length+' අලුත් setup',body:top},android:{priority:'HIGH',ttl:'3600s'}}})});
+           console.log('FCM push',r.ok?'✓':'✗ '+r.status+' '+(await r.text()).slice(0,300))}catch(e){console.log('FCM ✗',e.message)}}
            if(E.PUSH_SUB&&E.VAPID_PRIVATE){try{const wp=require('web-push');wp.setVapidDetails('mailto:alerts@example.com',E.VAPID_PUBLIC,E.VAPID_PRIVATE);
             const sub=JSON.parse(E.PUSH_SUB);const body=JSON.stringify({title:'Signal Pro: '+fresh.length+' අලුත් setup',body:fresh.slice(0,4).map(x=>`${x.status==='READY'?'✅':'⏳'} ${x.s} ${x.dir==='Long'?'LONG':'SHORT'} · Entry ${x.entry} · SL ${x.sl} · TP1 ${x.tp1}`).join('\n'),tag:'sigpro-'+Date.now()});
             await wp.sendNotification(sub,body,{TTL:3600,urgency:'high'});console.log('phone push ✓')}catch(e){console.log('phone push ✗',e.statusCode||'',e.message)}}
@@ -121,6 +126,7 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           PUSH_SUB: ${{ secrets.PUSH_SUB }}
           VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}
+          FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
           VAPID_PUBLIC: "BGcPvurkur2bI6X7AUQvmjJMVF5h9_WraawzC80aDIFDnew3XTkxFaj457uMk-5P_o1QGZ84MYtZY7n50UDV-Cg"
         run: node scripts/scan.js
 
