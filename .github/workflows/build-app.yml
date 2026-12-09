@@ -230,6 +230,34 @@ jobs:
           sed -i '0,/dependencies {/s//dependencies {\n    implementation "androidx.work:work-runtime:2.9.0"/' android/app/build.gradle
           sed -i 's|</manifest>|    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n</manifest>|' android/app/src/main/AndroidManifest.xml
           grep -n "work-runtime" android/app/build.gradle; grep -n POST_NOTIF android/app/src/main/AndroidManifest.xml
+          if [ -f "$GITHUB_WORKSPACE/google-services.json" ]; then
+            echo "Firebase google-services.json හම්බුණා -> FCM push mode"
+            cp "$GITHUB_WORKSPACE/google-services.json" android/app/google-services.json
+            rm -f "$D/AlertWorker.java"
+            cat > "$D/MainActivity.java" <<'JAVA'
+            package com.signalpro.app;
+            import android.Manifest;
+            import android.os.Build;
+            import android.os.Bundle;
+            import com.getcapacitor.BridgeActivity;
+            import com.google.firebase.messaging.FirebaseMessaging;
+
+            public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                super.onCreate(savedInstanceState);
+                if (Build.VERSION.SDK_INT >= 33) {
+                  requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
+                }
+                FirebaseMessaging.getInstance().subscribeToTopic("alerts");
+              }
+            }
+          JAVA
+            sed -i '0,/dependencies {/s//dependencies {\n    implementation platform("com.google.firebase:firebase-bom:33.1.2")\n    implementation "com.google.firebase:firebase-messaging"/' android/app/build.gradle
+            grep -q "google-services" android/build.gradle || sed -i "0,/classpath 'com.android.tools.build:gradle[^']*'/s//&\n        classpath 'com.google.gms:google-services:4.4.2'/" android/build.gradle
+            grep -n "google" android/build.gradle android/app/build.gradle || true
+          fi
+
 
       - name: App icon (fail වුණත් build එක නවතින්නේ නැහැ)
         if: steps.chk.outputs.skip != 'true'
