@@ -122,12 +122,18 @@ jobs:
           import android.os.Build;
           import androidx.annotation.NonNull;
           import androidx.core.app.NotificationCompat;
+          import androidx.work.Constraints;
+          import androidx.work.ExistingWorkPolicy;
+          import androidx.work.NetworkType;
+          import androidx.work.OneTimeWorkRequest;
+          import androidx.work.WorkManager;
           import androidx.work.Worker;
           import androidx.work.WorkerParameters;
           import java.io.BufferedReader;
           import java.io.InputStreamReader;
           import java.net.HttpURLConnection;
           import java.net.URL;
+          import java.util.concurrent.TimeUnit;
           import org.json.JSONObject;
 
           public class AlertWorker extends Worker {
@@ -173,10 +179,22 @@ jobs:
                   nm.notify((int) (id % 100000), b.build());
                   sp.edit().putLong("last", id).apply();
                 }
+                chain(ctx);
                 return Result.success();
               } catch (Exception e) {
+                chain(getApplicationContext());
                 return Result.retry();
               }
+            }
+
+            static void chain(Context ctx) {
+              try {
+                OneTimeWorkRequest n = new OneTimeWorkRequest.Builder(AlertWorker.class)
+                  .setInitialDelay(5, TimeUnit.MINUTES)
+                  .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                  .build();
+                WorkManager.getInstance(ctx).enqueueUniqueWork("sigpro-chain", ExistingWorkPolicy.REPLACE, n);
+              } catch (Exception ignored) { }
             }
           }
           JAVA
@@ -204,6 +222,7 @@ jobs:
                 .setConstraints(new Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .build();
               WorkManager.getInstance(this).enqueueUniquePeriodicWork("sigpro-alerts", ExistingPeriodicWorkPolicy.UPDATE, w);
+              AlertWorker.chain(this);
             }
           }
           JAVA
