@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "800028903496",
+    "project_id": "signalpro-app",
+    "storage_bucket": "signalpro-app.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:800028903496:android:2edd652c669621d081f07d",
+        "android_client_info": {
+          "package_name": "com.signalpro.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBMQ-vZKqYczpgAcN-OFFZXdCM33Hbo2ZY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
