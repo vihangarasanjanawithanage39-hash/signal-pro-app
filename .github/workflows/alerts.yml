@@ -20,7 +20,7 @@ env:
   STYLES: "scalp,day"        # scalp, day, swing (කොමාවෙන් වෙන් කරන්න)
   COUNT: "60"                # scan කරන coins ගණන (5-150)
   MINVOL: "50"               # අවම 24h volume ($ මිලියන)
-  ALERT_MODE: "ready"        # ready  හෝ  ready+wait
+  ALERT_MODE: "ready+wait"      # ready  හෝ  ready+wait
   # =====================
 
 jobs:
