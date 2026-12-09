@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: alerts
@@ -144,3 +145,9 @@ jobs:
             git config user.name "github-actions"; git config user.email "actions@users.noreply.github.com"
             git add alerts-feed.json && git commit -m "alert feed [skip ci]" && git pull --rebase -q && git push || echo "feed push failed"
           else echo "අලුත් alert නැහැ"; fi
+
+      - name: ඊළඟ run එක ඉබේම පටන් ගන්න (නොනවතින්න)
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run alerts.yml --ref "${{ github.ref_name }}"
