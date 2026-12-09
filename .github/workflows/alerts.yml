@@ -5,7 +5,7 @@ name: Signal alerts (Telegram)
 # Secrets විතරක් Repo Settings > Secrets and variables > Actions > Secrets වල දාන්න (public repo නිසා yml එකේ ලියන්න එපා).
 on:
   schedule:
-    - cron: '*/10 * * * *'
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 permissions:
