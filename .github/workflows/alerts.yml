@@ -5,7 +5,7 @@ name: Signal alerts (Telegram)
 # Secrets විතරක් Repo Settings > Secrets and variables > Actions > Secrets වල දාන්න (public repo නිසා yml එකේ ලියන්න එපා).
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '*/30 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -26,7 +26,7 @@ env:
 jobs:
   scan:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 62
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -128,7 +128,14 @@ jobs:
           VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}
           FIREBASE_SA: ${{ secrets.FIREBASE_SA }}
           VAPID_PUBLIC: "BGcPvurkur2bI6X7AUQvmjJMVF5h9_WraawzC80aDIFDnew3XTkxFaj457uMk-5P_o1QGZ84MYtZY7n50UDV-Cg"
-        run: node scripts/scan.js
+        run: |
+          # එක run එකක් විනාඩි ~50ක් ඇතුළත විනාඩි 5කට වරක් scan කරනවා (GitHub cron පැයකට වරක් විතරක් දුවන නිසා)
+          END=$((SECONDS+3000))
+          while true; do
+            node scripts/scan.js || true
+            [ $SECONDS -ge $END ] && break
+            sleep 200
+          done
 
       - name: Publish feed (APK app එකට)
         if: always()
